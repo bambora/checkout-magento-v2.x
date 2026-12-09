@@ -14,4 +14,23 @@
             </argument>
         </arguments>
     </type>
+    <!-- The secrets are not written to app/etc/config.php by bin/magento app:config:dump -->
+    <type name="Magento\Config\Model\Config\TypePool">
+        <arguments>
+            <argument name="sensitive" xsi:type="array">
+                <item name="payment/bambora_checkout/secrettoken" xsi:type="string">1</item>
+                <item name="payment/bambora_checkout/md5key" xsi:type="string">1</item>
+            </argument>
+        </arguments>
+    </type>
+    <!-- The surcharge fee line has no product. Only applies when Magento Inventory (MSI) is installed. -->
+    <type name="Magento\InventorySalesApi\Model\GetSkuFromOrderItemInterface">
+        <plugin name="bambora_surcharge_sku" type="Bambora\Online\Plugin\Inventory\SurchargeSkuFromOrderItem"/>
+    </type>
+    <!-- The surcharge fee line has no stock. Runs before Magento Inventory's plugin on the same method. -->
+    <type name="Magento\SalesInventory\Model\Order\ReturnProcessor">
+        <plugin name="bambora_exclude_surcharge_from_return_to_stock"
+                type="Bambora\Online\Plugin\SalesInventory\ExcludeSurchargeFromReturnToStock"
+                sortOrder="-10"/>
+    </type>
 </config>

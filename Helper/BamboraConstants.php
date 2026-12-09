@@ -17,6 +17,8 @@ class BamboraConstants
     public const ORDER_STATUS = 'order_status';
     public const MASS_CAPTURE_INVOICE_MAIL = 'masscaptureinvoicemail';
     public const TITLE = 'title';
+    public const SHOW_LOGO = 'showlogo';
+    public const SHOW_PAYMENT_LOGOS = 'showpaymentlogos';
     public const MERCHANT_NUMBER = 'merchantnumber';
     public const ACCESS_TOKEN = 'accesstoken';
     public const SECRET_TOKEN = 'secrettoken';

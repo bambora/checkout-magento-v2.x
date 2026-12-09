@@ -14,7 +14,7 @@ class BamboraLogger extends Logger
      */
     public function addCheckoutError($id, $reason)
     {
-        $errorMessage = "Worldline Checkout Error - ID: {$id} - {$reason}";
+        $errorMessage = "Worldline Online Checkout Error - ID: {$id} - {$reason}";
         $this->addRecord(self::ERROR, $errorMessage);
     }
 
@@ -27,7 +27,7 @@ class BamboraLogger extends Logger
      */
     public function addCheckoutInfo($id, $reason)
     {
-        $errorMessage = "Worldline Checkout Info - ID: {$id} - {$reason}";
+        $errorMessage = "Worldline Online Checkout Info - ID: {$id} - {$reason}";
         $this->addRecord(self::INFO, $errorMessage);
     }
 

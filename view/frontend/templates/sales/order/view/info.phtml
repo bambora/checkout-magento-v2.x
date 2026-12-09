@@ -1,38 +1,31 @@
 <?php
+/**
+ * Worldline Online Checkout payment information in the customer account (order, invoice and shipment pages).
+ *
+ * @var \Bambora\Online\Block\Info\View $block
+ * @var \Magento\Framework\Escaper $escaper
+ */
 $specificInfo = $block->getSpecificInformation();
-$paymentMethodTitle = $escaper->escapeHtml($block->getMethod()->getTitle());
-$paymentInformationTitle = $block->getPaymentInformationTitle();
 ?>
 <dl class="payment-method bambora_checkout">
-    <dt class="title">
-        <?= /* @noEscape */ $paymentMethodTitle ?>
-    </dt>
-    <?php
-    if ($specificInfo): ?>
-    <dt>
-        <div style="margin-top:10px; margin-bottom:10px;">
-            <h3><?= /* @noEscape */ $paymentInformationTitle ?></h3>
-            <table>
-                <?php
-                foreach ($specificInfo as $label => $value): ?>
+    <dt class="title"><?= $escaper->escapeHtml($block->getMethod()->getTitle()) ?></dt>
+    <?php if ($specificInfo): ?>
+        <dd class="content">
+            <table class="data table">
+                <caption class="table-caption">
+                    <?= $escaper->escapeHtml($block->getPaymentInformationTitle()) ?>
+                </caption>
+                <?php foreach ($specificInfo as $label => $value): ?>
                     <tr>
-                        <td><b><?= $escaper->escapeHtml($label) ?>:</b></td>
-                        <td style="padding-left:10px">
-                            <?= /* @noEscape */ nl2br(
-                                $escaper->escapeHtml(
-                                    implode(
-                                        "\n",
-                                        $block->getValueAsArray($value, true)
-                                    )
-                                )
-                            ) ?>
+                        <th scope="row"><?= $escaper->escapeHtml($label) ?></th>
+                        <td>
+                            <?= /* @noEscape */ nl2br($escaper->escapeHtml(
+                                implode("\n", $block->getValueAsArray($value, true))
+                            )) ?>
                         </td>
                     </tr>
-                    <?php
-                    endforeach; ?>
+                <?php endforeach; ?>
             </table>
-        </div>
-    </dt>
-        <?php
-        endif; ?>
+        </dd>
+    <?php endif; ?>
 </dl>

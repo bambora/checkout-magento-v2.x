@@ -24,6 +24,8 @@
                 <uncancelorderlines>0</uncancelorderlines>
                 <allowlowvalueexemption>0</allowlowvalueexemption>
                 <limitlowvalueexemption>0</limitlowvalueexemption>
+                <showlogo>1</showlogo>
+                <showpaymentlogos>1</showpaymentlogos>
                 <group>bambora</group>
             </bambora_checkout>
         </payment>

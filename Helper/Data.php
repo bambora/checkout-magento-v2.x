@@ -21,23 +21,71 @@ class Data extends \Magento\Framework\App\Helper\AbstractHelper
     protected $_moduleList;
 
     /**
+     * @var \Magento\Framework\ObjectManagerInterface
+     */
+    private $objectManager;
+
+    /**
+     * @var \Magento\Framework\Locale\ResolverInterface
+     */
+    private $localeResolver;
+
+    /**
+     * @var \Magento\Framework\Pricing\Helper\Data
+     */
+    private $priceHelper;
+
+    /**
+     * @var \Magento\Framework\App\ProductMetadataInterface
+     */
+    private $productMetadata;
+
+    /**
+     * @var \Magento\Sales\Model\Order\ItemFactory
+     */
+    private $orderItemFactory;
+
+    /**
+     * @var \Magento\Framework\App\CacheInterface
+     */
+    private $cache;
+
+    /**
      * Bambora Helper
      *
      * @param \Magento\Framework\App\Helper\Context $context
      * @param \Bambora\Online\Logger\BamboraLogger $bamboraLogger
-     * @param \Magento\Framework\Encryption\Encryptor $encryptor
+     * @param \Magento\Framework\Encryption\EncryptorInterface $encryptor
      * @param \Magento\Framework\Module\ModuleListInterface $moduleList
+     * @param \Magento\Framework\ObjectManagerInterface $objectManager
+     * @param \Magento\Framework\Locale\ResolverInterface $localeResolver
+     * @param \Magento\Framework\Pricing\Helper\Data $priceHelper
+     * @param \Magento\Framework\App\ProductMetadataInterface $productMetadata
+     * @param \Magento\Sales\Model\Order\ItemFactory $orderItemFactory
+     * @param \Magento\Framework\App\CacheInterface $cache
      */
     public function __construct(
         \Magento\Framework\App\Helper\Context $context,
         \Bambora\Online\Logger\BamboraLogger $bamboraLogger,
         \Magento\Framework\Encryption\EncryptorInterface $encryptor,
-        \Magento\Framework\Module\ModuleListInterface $moduleList
+        \Magento\Framework\Module\ModuleListInterface $moduleList,
+        \Magento\Framework\ObjectManagerInterface $objectManager,
+        \Magento\Framework\Locale\ResolverInterface $localeResolver,
+        \Magento\Framework\Pricing\Helper\Data $priceHelper,
+        \Magento\Framework\App\ProductMetadataInterface $productMetadata,
+        \Magento\Sales\Model\Order\ItemFactory $orderItemFactory,
+        \Magento\Framework\App\CacheInterface $cache
     ) {
         parent::__construct($context);
         $this->_bamboraLogger = $bamboraLogger;
         $this->_encryptor = $encryptor;
         $this->_moduleList = $moduleList;
+        $this->objectManager = $objectManager;
+        $this->localeResolver = $localeResolver;
+        $this->priceHelper = $priceHelper;
+        $this->productMetadata = $productMetadata;
+        $this->orderItemFactory = $orderItemFactory;
+        $this->cache = $cache;
     }
 
     /**
@@ -104,8 +152,7 @@ class Data extends \Magento\Framework\App\Helper\AbstractHelper
      */
     public function getCheckoutModel($modelName)
     {
-        $objectManager = \Magento\Framework\App\ObjectManager::getInstance();
-        return $objectManager->create($modelName);
+        return $this->objectManager->create($modelName);
     }
 
     /**
@@ -126,16 +173,16 @@ class Data extends \Magento\Framework\App\Helper\AbstractHelper
      */
     public function getShopLocalCode()
     {
-        $objectManager = \Magento\Framework\App\ObjectManager::getInstance();
-        $resolver = $objectManager->get(\Magento\Framework\Locale\Resolver::class);
-
-        return $resolver->getLocale();
+        return $this->localeResolver->getLocale();
     }
 
     /**
      * Convert an amount to minorunits
      *
-     * @param int $amount
+     * The amount is rounded to 6 decimals before it is rounded up or down, since a float can not hold
+     * every price exactly. Ex. 1.10 * 100 = 110.00000000000001, which must be 110 and not 111.
+     *
+     * @param float|int|string|null $amount
      * @param int $minorunits
      * @param string $roundingMode
      * @return int
@@ -146,18 +193,19 @@ class Data extends \Magento\Framework\App\Helper\AbstractHelper
             return 0;
         }
 
+        $amount = round((float)$amount * pow(10, (int)$minorunits), 6);
         switch ($roundingMode) {
             case BamboraConstants::ROUND_UP:
-                $amount = ceil($amount * pow(10, $minorunits));
+                $amount = ceil($amount);
                 break;
             case BamboraConstants::ROUND_DOWN:
-                $amount = floor($amount * pow(10, $minorunits));
+                $amount = floor($amount);
                 break;
             default:
-                $amount = round($amount * pow(10, $minorunits));
+                $amount = round($amount);
                 break;
         }
-        return $amount;
+        return (int)$amount;
     }
 
     /**
@@ -228,10 +276,7 @@ class Data extends \Magento\Framework\App\Helper\AbstractHelper
      */
     public function formatCurrency($amount)
     {
-        $objectManager = \Magento\Framework\App\ObjectManager::getInstance();
-        $priceHelper = $objectManager->create(\Magento\Framework\Pricing\Helper\Data::class);
-
-        return $priceHelper->currency($amount, true, false);
+        return $this->priceHelper->currency($amount, true, false);
     }
 
     /**
@@ -250,12 +295,7 @@ class Data extends \Magento\Framework\App\Helper\AbstractHelper
             BamboraConstants::MERCHANT_NUMBER,
             $storeId
         );
-        $secrettoken = $this->decryptData(
-            $this->getBamboraCheckoutConfigData(
-                BamboraConstants::SECRET_TOKEN,
-                $storeId
-            )
-        );
+        $secrettoken = $this->getSecretToken($storeId);
 
         $combined = "{$accesstoken}@{$merchantNumber}:{$secrettoken}";
         $encodedKey = base64_encode($combined);
@@ -280,9 +320,7 @@ class Data extends \Magento\Framework\App\Helper\AbstractHelper
     public function getModuleHeaderInfo()
     {
         $bamboraVersion = $this->getModuleVersion();
-        $objectManager = \Magento\Framework\App\ObjectManager::getInstance();
-        $productMetadata = $objectManager->get(\Magento\Framework\App\ProductMetadataInterface::class);
-        $magentoVersion = $productMetadata->getVersion();
+        $magentoVersion = $this->productMetadata->getVersion();
         $phpVersion = phpversion();
         return "Magento/{$magentoVersion} Module/{$bamboraVersion} PHP/{$phpVersion}";
     }
@@ -297,6 +335,168 @@ class Data extends \Magento\Framework\App\Helper\AbstractHelper
     {
         $md5stamp = hash('md5', $rawString);
         return $md5stamp;
+    }
+
+    /**
+     * Get the MD5 key for the store
+     *
+     * The module settings save the MD5 key encrypted. bin/magento config:set saves it in plain text,
+     * since the field is in a nested group, and a value in app/etc/env.php is also in plain text.
+     * So the value is only decrypted when it is encrypted.
+     *
+     * @param int|null $storeId
+     * @return string
+     */
+    public function getMd5Key($storeId = null)
+    {
+        $value = trim((string)$this->getBamboraCheckoutConfigData(
+            BamboraConstants::MD5_KEY,
+            $storeId
+        ));
+        if ($this->isEncryptedValue($value)) {
+            return trim((string)$this->_encryptor->decrypt($value));
+        }
+        return $value;
+    }
+
+    /**
+     * Get the secret token of the API user for the store
+     *
+     * The module settings save the secret token encrypted. bin/magento config:set saves it in plain text,
+     * since the field is in a nested group, and a value in app/etc/env.php is also in plain text.
+     * So the value is only decrypted when it is encrypted.
+     *
+     * @param int|null $storeId
+     * @return string
+     */
+    public function getSecretToken($storeId = null)
+    {
+        $value = trim((string)$this->getBamboraCheckoutConfigData(
+            BamboraConstants::SECRET_TOKEN,
+            $storeId
+        ));
+        if ($this->isEncryptedValue($value)) {
+            return trim((string)$this->_encryptor->decrypt($value));
+        }
+        return $value;
+    }
+
+    /**
+     * Check if a configuration value is encrypted with the Magento encryptor
+     *
+     * Encrypted values have the format <key version>:<cipher version>:<data>.
+     *
+     * @param string $value
+     * @return bool
+     */
+    public function isEncryptedValue($value)
+    {
+        return (bool)preg_match('/^\d+:\d+:\S+$/', (string)$value);
+    }
+
+    /**
+     * Get the signed callback parameters
+     *
+     * Worldline always adds the hash last, so the parameters after the hash are not part of the hash.
+     * They are added by someone else (ex. a rewrite rule, a CDN or a redirect at the hosting) and could
+     * be added by anyone, so they are removed and never used.
+     *
+     * @param mixed $params - GET parameters
+     * @param array $unsignedKeys - Output: the keys of the removed parameters
+     * @return mixed
+     */
+    public function getSignedCallbackParams($params, &$unsignedKeys = [])
+    {
+        $unsignedKeys = [];
+        if (!is_array($params) || !array_key_exists('hash', $params)) {
+            return $params;
+        }
+
+        $signedParams = [];
+        $afterHash = false;
+        foreach ($params as $key => $value) {
+            if ($afterHash) {
+                $unsignedKeys[] = (string)$key;
+                continue;
+            }
+            $signedParams[$key] = $value;
+            $afterHash = $key === 'hash';
+        }
+
+        return $signedParams;
+    }
+
+    /**
+     * Validate the MD5 hash Worldline adds to the accept and callback URLs
+     *
+     * The hash is the MD5 of all parameter values before the hash, in the order they are sent, followed by the MD5 key.
+     *
+     * @param array $params
+     * @param string $md5Key
+     * @return bool
+     */
+    public function isValidMd5Hash($params, $md5Key)
+    {
+        if (!is_array($params)
+            || !isset($params['hash'])
+            || !is_string($params['hash'])
+            || trim((string)$md5Key) === ''
+        ) {
+            return false;
+        }
+        $var = "";
+        foreach ($params as $key => $value) {
+            if ($key === "hash") {
+                break;
+            }
+            if (!is_string($value)) {
+                return false;
+            }
+            $var .= $value;
+        }
+        $genstamp = $this->getHashFromString($var . $md5Key);
+        return hash_equals($genstamp, strtolower($params['hash']));
+    }
+
+    /**
+     * Load a JSON value from the Magento cache
+     *
+     * @param string $key
+     * @return mixed|null
+     */
+    public function loadFromCache($key)
+    {
+        $data = $this->cache->load($key);
+        if (!is_string($data) || $data === '') {
+            return null;
+        }
+        return json_decode($data, true);
+    }
+
+    /**
+     * Save a value as JSON in the Magento cache
+     *
+     * @param string $key
+     * @param mixed $value
+     * @param int $lifetime
+     * @return void
+     */
+    public function saveInCache($key, $value, $lifetime)
+    {
+        $this->cache->save(json_encode($value), $key, [], $lifetime);
+    }
+
+    /**
+     * Check if the MD5 key is configured for the store
+     *
+     * The MD5 key is required, since callbacks can not be validated without it.
+     *
+     * @param int|null $storeId
+     * @return bool
+     */
+    public function hasMd5Key($storeId = null)
+    {
+        return trim($this->getMd5Key($storeId)) !== '';
     }
 
     /**
@@ -331,12 +531,12 @@ class Data extends \Magento\Framework\App\Helper\AbstractHelper
         return true;
     }
 
-        /**
-         * Format the shop local code by replacing '_' with '-'
-         *
-         * @param mixed $lan
-         * @return string
-         */
+    /**
+     * Format the shop local code by replacing '_' with '-'
+     *
+     * @param mixed $lan
+     * @return string
+     */
     public function getFormattedShopLocalCode($lan = null)
     {
         if (!isset($lan)) {
@@ -363,8 +563,7 @@ class Data extends \Magento\Framework\App\Helper\AbstractHelper
         $orderId,
         $text
     ) {
-        $objectManager = \Magento\Framework\App\ObjectManager::getInstance();
-        $feeItem = $objectManager->create(\Magento\Sales\Model\Order\Item::class);
+        $feeItem = $this->orderItemFactory->create();
         $feeItem->setSku(BamboraConstants::BAMBORA_SURCHARGE);
         $feeItem->setName($text);
         $feeItem->setBaseCost($baseFeeAmount);

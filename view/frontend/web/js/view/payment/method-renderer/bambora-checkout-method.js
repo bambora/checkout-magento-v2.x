@@ -7,29 +7,53 @@ define(
         'Magento_Checkout/js/view/payment/default',
         'Magento_Ui/js/model/messageList',
         'mage/translate',
-        'Magento_Checkout/js/model/full-screen-loader'
+        'Magento_Checkout/js/model/full-screen-loader',
+        'Magento_Checkout/js/model/quote'
     ],
-    function (ko, $, Component, globalMessageList, $t, fullScreenLoader) {
+    function (ko, $, Component, globalMessageList, $t, fullScreenLoader, quote) {
         'use strict';
 
         return Component.extend(
             {
                 initialize: function () {
+                    var self = this;
+                    var lastGrandTotal = null;
+
                     this._super();
                     this._sdkDeferred = this.loadBamboraCheckoutWebSdk();
+                    this.paymentLogos = ko.observableArray([]);
+                    this.loadPaymentLogos();
+
+                    // The payment types depend on the amount, so they are loaded again when the total changes.
+                    quote.totals.subscribe(function (totals) {
+                        var grandTotal = totals ? totals.base_grand_total : null;
+                        if (grandTotal !== lastGrandTotal) {
+                            if (lastGrandTotal !== null) {
+                                self.loadPaymentLogos();
+                            }
+                            lastGrandTotal = grandTotal;
+                        }
+                    });
 
                     return this;
                 },
                 defaults: {
-                    template: 'Bambora_Online/payment/checkout-form',
-                    paymentLogos: function () {
-                        var result = ko.observable();
-                        var assetsUrl = window.checkoutConfig.payment.bambora_checkout.assetsUrl;
-                        if (assetsUrl) {
-                            $.get(assetsUrl, null, result, 'json');
-                        }
-                        return result;
-                    }()
+                    template: 'Bambora_Online/payment/checkout-form'
+                },
+                loadPaymentLogos: function () {
+                    var self = this;
+                    var config = window.checkoutConfig.payment.bambora_checkout;
+                    var assetsUrl = config.assetsUrl;
+                    if (!assetsUrl || config.showPaymentLogos === false) {
+                        return;
+                    }
+                    if (this._paymentLogosRequest) {
+                        this._paymentLogosRequest.abort();
+                    }
+                    this._paymentLogosRequest = $.get(assetsUrl, null, null, 'json')
+                        .done(function (ids) {
+                            self.paymentLogos(Array.isArray(ids) ? ids : []);
+                        });
                 },
                 redirectAfterPlaceOrder: false,
                 getBamboraCheckoutTitle: function () {

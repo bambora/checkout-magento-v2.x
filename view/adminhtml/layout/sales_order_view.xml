@@ -3,12 +3,11 @@
     layout="admin-2columns-left"
     xsi:noNamespaceSchemaLocation="urn:magento:framework:View/Layout/etc/page_configuration.xsd">
     <body>
-        <referenceContainer name="left">
-            <referenceContainer name="payment_additional_info">
-                <block class="Bambora\Online\Block\Adminhtml\Sales\Order\View\PaymentInfo"
-                    name="bambora_sales_order_view_paymentinfo"
-                    template="sales/order/view/paymentinfo.phtml" />
-            </referenceContainer>
+        <!-- Full width section below "Payment & Shipping Method", only on the order view -->
+        <referenceContainer name="order_additional_info">
+            <block class="Bambora\Online\Block\Adminhtml\Sales\Order\View\PaymentInfo"
+                name="bambora_sales_order_view_paymentinfo"
+                template="sales/order/view/paymentinfo.phtml" />
         </referenceContainer>
     </body>
 </page>

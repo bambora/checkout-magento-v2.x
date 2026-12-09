@@ -1,21 +1,37 @@
 <?php
 namespace Bambora\Online\Block\Adminhtml\System\Config\Fieldset;
 
+use Magento\Framework\App\Config\ScopeConfigInterface;
+use Magento\Framework\Data\Form\Element\AbstractElement;
+use Magento\Store\Model\ScopeInterface;
+
 /**
- * Fieldset renderer for Bambora solution
+ * Fieldset renderer for the Worldline Online Checkout payment solution.
+ *
+ * Renders the header the same way Magento renders its own payment solutions:
+ * logo, title, description and a Configure / Close button.
  */
 class Payment extends \Magento\Config\Block\System\Config\Form\Fieldset
 {
+    private const LOGO_URL = 'https://static.bambora.com/assets/bambora/worldline-logo.svg';
+    private const XML_PATH_ACTIVE = 'payment/bambora_checkout/active';
+
     /**
      * @var \Magento\Config\Model\Config
      */
     protected $_backendConfig;
 
     /**
+     * @var \Bambora\Online\Helper\Data
+     */
+    private $bamboraHelper;
+
+    /**
      * @param \Magento\Backend\Block\Context $context
      * @param \Magento\Backend\Model\Auth\Session $authSession
      * @param \Magento\Framework\View\Helper\Js $jsHelper
      * @param \Magento\Config\Model\Config $backendConfig
+     * @param \Bambora\Online\Helper\Data $bamboraHelper
      * @param array $data
      */
     public function __construct(
@@ -23,57 +39,71 @@ class Payment extends \Magento\Config\Block\System\Config\Form\Fieldset
         \Magento\Backend\Model\Auth\Session $authSession,
         \Magento\Framework\View\Helper\Js $jsHelper,
         \Magento\Config\Model\Config $backendConfig,
+        \Bambora\Online\Helper\Data $bamboraHelper,
         array $data = []
     ) {
         $this->_backendConfig = $backendConfig;
+        $this->bamboraHelper = $bamboraHelper;
         parent::__construct($context, $authSession, $jsHelper, $data);
     }
 
     /**
-     * Add custom css class
+     * Add the css classes Magento uses for payment solutions with a Configure button
      *
-     * @param \Magento\Framework\Data\Form\Element\AbstractElement $element
+     * The "enabled" class makes Magento show its green check mark next to the title.
+     *
+     * @param AbstractElement $element
      * @return string
      */
     protected function _getFrontendClass($element)
     {
-        return parent::_getFrontendClass($element) . ' with-button';
+        $class = parent::_getFrontendClass($element) . ' with-button';
+        if ($this->isActiveInCurrentScope()) {
+            $class .= ' enabled';
+        }
+
+        return $class;
     }
 
     /**
      * Return header title part of html for payment solution
      *
-     * @param \Magento\Framework\Data\Form\Element\AbstractElement $element
+     * @param AbstractElement $element
      * @return string
-     * @SuppressWarnings(PHPMD.NPathComplexity)
      */
     protected function _getHeaderTitleHtml($element)
     {
-        $html = '<div class="config-heading" >';
         $htmlId = $element->getHtmlId();
-        $html .= '<div class="button-container"><button type="button"' .
-            ' class="button action-configure' .
-            '" id="' .
-            $htmlId .
-            '-head" onclick="bamboraToggle.call(this, \'' .
-            $htmlId .
-            "', '" .
-            $this->getUrl(
-                'adminhtml/*/state'
-            ) . '\'); return false;"><span class="state-closed">' . __(
-                'Configure'
-            ) . '</span><span class="state-opened">' . __(
-                'Close'
-            ) . '</span></button>';
+        $stateUrl = $this->getUrl('adminhtml/*/state');
 
-        $html .= '</div>';
-        $html .= '<div class="heading"><strong>' . $element->getLegend(
-        ) . '</strong>';
+        $html = '<div class="config-heading">';
+        $html .= '<div class="button-container">'
+            . '<button type="button" class="button action-configure"'
+            . ' id="' . $this->_escaper->escapeHtmlAttr($htmlId) . '-head"'
+            . ' onclick="bamboraToggle.call(this, \'' . $this->_escaper->escapeJs($htmlId) . '\', \''
+            . $this->_escaper->escapeJs($stateUrl) . '\'); return false;">'
+            . '<span class="state-closed">' . $this->_escaper->escapeHtml(__('Configure')) . '</span>'
+            . '<span class="state-opened">' . $this->_escaper->escapeHtml(__('Close')) . '</span>'
+            . '</button></div>';
 
-        if ($element->getComment()) {
-            $html .= '<span class="heading-intro">' . $element->getComment(
-            ) . '</span>';
+        $html .= '<div class="heading">';
+        $html .= '<div class="bambora-config-heading">';
+        $html .= '<img class="bambora-config-heading__logo" src="' . $this->_escaper->escapeUrl(self::LOGO_URL)
+            . '" alt="Worldline" width="127" height="35" />';
+        $html .= '<div class="bambora-config-heading__text">';
+        $html .= '<strong class="bambora-config-heading__title">' . $element->getLegend() . '</strong>';
+        $version = $this->bamboraHelper->getModuleVersion();
+        if ($version) {
+            $html .= '<span class="bambora-config-heading__version">'
+                . $this->_escaper->escapeHtml(__('Version %1', $version)) . '</span>';
         }
+        if ($element->getComment()) {
+            $html .= '<span class="heading-intro">' . $element->getComment() . '</span>';
+        }
+        $html .= '<span class="bambora-config-heading__meta">'
+            . $this->_escaper->escapeHtml(__('Errors and events are logged to %1', 'var/log/bambora.log'))
+            . '</span>';
+        $html .= '</div></div>';
         $html .= '<div class="config-alt"></div>';
         $html .= '</div></div>';
 
@@ -83,7 +113,7 @@ class Payment extends \Magento\Config\Block\System\Config\Form\Fieldset
     /**
      * Return header comment part of html for payment solution
      *
-     * @param \Magento\Framework\Data\Form\Element\AbstractElement $element
+     * @param AbstractElement $element
      * @return string
      * @SuppressWarnings(PHPMD.UnusedFormalParameter)
      */
@@ -95,7 +125,7 @@ class Payment extends \Magento\Config\Block\System\Config\Form\Fieldset
     /**
      * Get collapsed state on-load
      *
-     * @param \Magento\Framework\Data\Form\Element\AbstractElement $element
+     * @param AbstractElement $element
      * @return false
      * @SuppressWarnings(PHPMD.UnusedFormalParameter)
      */
@@ -107,7 +137,7 @@ class Payment extends \Magento\Config\Block\System\Config\Form\Fieldset
     /**
      * Get Extra JS
      *
-     * @param \Magento\Framework\Data\Form\Element\AbstractElement $element
+     * @param AbstractElement $element
      * @return string
      * @SuppressWarnings(PHPMD.UnusedFormalParameter)
      */
@@ -133,5 +163,24 @@ class Payment extends \Magento\Config\Block\System\Config\Form\Fieldset
         });";
 
         return $this->_jsHelper->getScript($script);
+    }
+
+    /**
+     * Whether the payment method is enabled in the scope the config page shows
+     *
+     * @return bool
+     */
+    private function isActiveInCurrentScope()
+    {
+        $store = $this->getRequest()->getParam('store');
+        if ($store) {
+            return $this->_scopeConfig->isSetFlag(self::XML_PATH_ACTIVE, ScopeInterface::SCOPE_STORE, $store);
+        }
+        $website = $this->getRequest()->getParam('website');
+        if ($website) {
+            return $this->_scopeConfig->isSetFlag(self::XML_PATH_ACTIVE, ScopeInterface::SCOPE_WEBSITE, $website);
+        }
+
+        return $this->_scopeConfig->isSetFlag(self::XML_PATH_ACTIVE, ScopeConfigInterface::SCOPE_TYPE_DEFAULT);
     }
 }

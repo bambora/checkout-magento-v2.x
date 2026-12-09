@@ -17,13 +17,13 @@ class Assets extends Base
     }
 
     /**
-     * Get Checkout payment window js url
+     * Get the url of the Worldline logo shown next to the payment method in the checkout
      *
      * @return string
      */
     public function getCheckoutIconUrl()
     {
         $serviceEndpoint = $this->_getEndpoint(ApiEndpoints::ENDPOINT_GLOBAL_ASSETS);
-        return "{$serviceEndpoint}/worldline_icon_64x64.png";
+        return "{$serviceEndpoint}/worldline-logo.svg";
     }
 }
