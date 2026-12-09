@@ -46,7 +46,12 @@ class ConfigProvider implements \Magento\Checkout\Model\ConfigProviderInterface
                     'paymentTitle' => $this->_checkoutMethod->getConfigData(
                         BamboraConstants::TITLE
                     ),
-                    'paymentIconSrc' => $this->_checkoutMethod->getCheckoutIconUrl(),
+                    'paymentIconSrc' => $this->_checkoutMethod->getConfigData(BamboraConstants::SHOW_LOGO)
+                        ? $this->_checkoutMethod->getCheckoutIconUrl()
+                        : '',
+                    'showPaymentLogos' => (bool)$this->_checkoutMethod->getConfigData(
+                        BamboraConstants::SHOW_PAYMENT_LOGOS
+                    ),
                     'checkoutWebSdkUrl' => $this->_checkoutMethod->getCheckoutWebSdkUrl(
                     ),
                     'windowState' => $this->_checkoutMethod->getConfigData(

@@ -27,6 +27,16 @@ class PaymentInfo extends \Magento\Backend\Block\Template
     protected $_bamboraLogger;
 
     /**
+     * @var array|null
+     */
+    private $transactionResult;
+
+    /**
+     * @var array|null
+     */
+    private $historyResult;
+
+    /**
      * PaymentInfo constructor.
      *
      * @param \Magento\Backend\Block\Template\Context $context
@@ -72,327 +82,262 @@ class PaymentInfo extends \Magento\Backend\Block\Template
     }
 
     /**
-     * Display transaction data
+     * Fetch the Worldline transaction of the order
      *
-     * @return string
+     * @return array{transaction: object|null, error: string|null}
      */
-    public function getTransactionData()
+    public function getTransactionResult()
     {
+        if ($this->transactionResult !== null) {
+            return $this->transactionResult;
+        }
+
+        $transactionId = '';
+        $result = ['transaction' => null, 'error' => (string)__('Can not display transaction information')];
         try {
-            $result = __('Can not display transaction information');
             $order = $this->getOrder();
             $storeId = $order->getStoreId();
             $payment = $order->getPayment();
-            $paymentMethod = $payment->getMethod();
+            $checkoutMethod = $payment->getMethodInstance();
+            if ($payment->getMethod() === CheckoutPayment::METHOD_CODE && isset($checkoutMethod)) {
+                $transactionId = $payment->getAdditionalInformation($checkoutMethod::METHOD_REFERENCE);
+                if (!empty($transactionId)) {
+                    $message = "";
+                    $transaction = $checkoutMethod->getTransaction($transactionId, $storeId, $message);
 
-            if ($paymentMethod === CheckoutPayment::METHOD_CODE) {
-                $checkoutMethod = $payment->getMethodInstance();
-                if (isset($checkoutMethod)) {
-                    $transactionId = $payment->getAdditionalInformation(
-                        $checkoutMethod::METHOD_REFERENCE
-                    );
-                    if (!empty($transactionId)) {
-                        $message = "";
-                        $transaction = $checkoutMethod->getTransaction(
-                            $transactionId,
-                            $storeId,
-                            $message
-                        );
-
-                        if (isset($transaction)) {
-                            $result = $this->createCheckoutTransactionHtml(
-                                $transaction
-                            );
-                        } elseif ($checkoutMethod->getConfigData(
-                            BamboraConstants::REMOTE_INTERFACE,
-                            $storeId
-                        ) == 0) {
-                            $result .= ' ' .
-                            __('Please enable remote payment processing from the module configuration');
-                        } else {
-                            $result .= ": {$message}";
-                        }
+                    if (isset($transaction)) {
+                        $result = ['transaction' => $transaction, 'error' => null];
+                    } elseif ($checkoutMethod->getConfigData(BamboraConstants::REMOTE_INTERFACE, $storeId) == 0) {
+                        $result['error'] .= ' '
+                            . __('Please enable remote payment processing from the module configuration');
+                    } else {
+                        $result['error'] .= ': ' . $message;
                     }
                 }
             }
         } catch (\Exception $ex) {
             $errorMessage = $ex->getMessage();
-            $result = __('An error occurred while fetching the transaction information. 
-                            Please see the Bambora log file for more information.');
+            $result['error'] = (string)__(
+                'An error occurred while fetching the transaction information. '
+                . 'Please see the Bambora log file for more information.'
+            );
             $this->_bamboraLogger->addCommonError(
                 $transactionId,
                 "An error occurred while fetching the transaction information. Error: {$errorMessage}"
             );
         }
 
-        return $result;
+        return $this->transactionResult = $result;
     }
 
     /**
-     * Display transaction data
+     * Get the amounts of the transaction, formatted
+     *
+     * The surcharge fee is part of the authorized amount, so it is shown as a note on that amount,
+     * like the payment window shows it, instead of as an amount of its own.
+     *
+     * @param \Bambora\Online\Model\Api\Checkout\Response\Models\Transaction $transaction
+     * @return array<int, array{label: string, amount: string, zero: bool, note: string|null}>
+     */
+    public function getTransactionAmounts($transaction)
+    {
+        $minorUnits = $transaction->currency->minorunits;
+        $feeAmount = (int)$transaction->total->feeamount;
+        $feeNote = $feeAmount > 0
+            ? (string)__('incl. %1 fee', $this->formatMinorUnits($feeAmount, $minorUnits))
+            : null;
+        $amounts = [
+            [__('Authorized amount'), $transaction->total->authorized, $feeNote],
+            [__('Captured'), $transaction->total->captured, null],
+            [__('Refunded'), $transaction->total->credited, null],
+        ];
+
+        return array_map(
+            function ($amount) use ($minorUnits) {
+                return [
+                    'label' => (string)$amount[0],
+                    'amount' => $this->formatMinorUnits($amount[1], $minorUnits),
+                    'zero' => (int)$amount[1] === 0,
+                    'note' => $amount[2],
+                ];
+            },
+            $amounts
+        );
+    }
+
+    /**
+     * Get the url of the Worldline logo shown in the header of the panel
      *
      * @return string
      */
-    public function getTransactionLogData()
+    public function getWorldlineLogoUrl()
     {
+        try {
+            return (string)$this->getOrder()->getPayment()->getMethodInstance()->getCheckoutIconUrl();
+        } catch (\Exception $ex) {
+            return '';
+        }
+    }
+
+    /**
+     * Get the details of the transaction
+     *
+     * The payment type, card number and transaction ID are left out, since the payment information
+     * of the order already shows them, together with the logo of the payment type.
+     *
+     * @param \Bambora\Online\Model\Api\Checkout\Response\Models\Transaction $transaction
+     * @return array<int, array{label: string, value: string}> Plain text values
+     */
+    public function getTransactionDetails($transaction)
+    {
+        $information = $transaction->information;
+        $details = [];
+        $add = function ($label, $value) use (&$details) {
+            $details[] = ['label' => (string)$label, 'value' => (string)$value];
+        };
+
+        if (!empty($information->acquirerReferences) && is_array($information->acquirerReferences)) {
+            $add(__('Acquirer Reference'), $information->acquirerReferences[0]->reference);
+        }
+        $add(__('Transaction date'), $this->formatDate($transaction->createdDate, \IntlDateFormatter::SHORT, true));
+        if (!empty($information->acquirers) && is_array($information->acquirers)) {
+            $add(__('Acquirer'), str_replace('CollectorBank', 'Walley', (string)$information->acquirers[0]->name));
+        }
+        if (!empty($information->ecis) && is_array($information->ecis)) {
+            $add(__('ECI'), $this->getLowestECI($information->ecis));
+        }
+        if (!empty($information->exemptions) && is_array($information->exemptions)) {
+            $add(__('Exemption'), $this->getDistinctExemptions($information->exemptions));
+        }
+        $add(__('Status'), $this->checkoutStatus($transaction->status));
+
+        return $details;
+    }
+
+    /**
+     * Get the history of operations on the transaction
+     *
+     * @return array{entries: array<int, array>, error: string|null}
+     */
+    public function getTransactionHistory()
+    {
+        if ($this->historyResult !== null) {
+            return $this->historyResult;
+        }
+
+        $transactionId = '';
+        $result = ['entries' => [], 'error' => null];
         try {
             $order = $this->getOrder();
             $storeId = $order->getStoreId();
             $payment = $order->getPayment();
-            $paymentMethod = $payment->getMethod();
-
-            if ($paymentMethod !== CheckoutPayment::METHOD_CODE) {
-                return "";
-            }
             $checkoutMethod = $payment->getMethodInstance();
-            if (isset($checkoutMethod)) {
-                $transactionId = $payment->getAdditionalInformation(
-                    $checkoutMethod::METHOD_REFERENCE
-                );
+            if ($payment->getMethod() === CheckoutPayment::METHOD_CODE && isset($checkoutMethod)) {
+                $transactionId = $payment->getAdditionalInformation($checkoutMethod::METHOD_REFERENCE);
                 if (!empty($transactionId)) {
                     $message = "";
-                    $transactionOperations = $checkoutMethod->getTransactionOperations(
-                        $transactionId,
-                        $storeId,
-                        $message
-                    );
-                    if (!empty($transactionOperations)) {
-                        $result = '<tr><td colspan="4" class="bambora_table_title">' .
-                        __('Transaction History') . '</td></tr>';
-                        $result .= $this->createCheckoutTransactionOperationsHtml(
-                            $transactionOperations,
-                            $storeId,
-                            $checkoutMethod
-                        );
-                        return $result;
+                    $operations = $checkoutMethod->getTransactionOperations($transactionId, $storeId, $message);
+                    if (!empty($operations)) {
+                        $this->collectHistoryEntries($operations, $storeId, $checkoutMethod, $result['entries']);
                     }
                 }
             }
         } catch (\Exception $ex) {
             $errorMessage = $ex->getMessage();
-            $result = __('An error occurred while fetching the transaction history. 
-                            Please see the Bambora log file for more information.');
+            $result['error'] = (string)__(
+                'An error occurred while fetching the transaction history. '
+                . 'Please see the Bambora log file for more information.'
+            );
             $this->_bamboraLogger->addCommonError(
                 $transactionId,
                 "An error occurred while fetching the transaction history. Error: {$errorMessage}"
             );
         }
-            return "";
+
+        return $this->historyResult = $result;
     }
 
     /**
-     * Create Checkout Transaction HTML
+     * Flatten the (nested) transaction operations into history entries
      *
-     * @param \Bambora\Online\Model\Api\Checkout\Response\Models\Transaction $transaction
-     * @return string
-     */
-    public function createCheckoutTransactionHtml($transaction)
-    {
-        $res = '<tr><td colspan="2" class="bambora_table_title">' .
-        __('Worldline Checkout - Transaction information') . '</td></tr>';
-
-        $res .= '<tr><td>' . __('Transaction ID') . ':</td>';
-        $res .= "<td>{$transaction->id}</td></tr>";
-
-        if (is_array($transaction->information->acquirerReferences) && count(
-            $transaction->information->acquirerReferences
-        ) > 0) {
-            $res .= '<tr><td>' . __('Acquirer Reference') . ':</td>';
-            $res .= "<td>{$transaction->information->acquirerReferences[0]->reference}</td></tr>";
-        }
-        $res .= '<tr><td>' . __('Authorized amount') . ':</td>';
-        $authAmount = $this->_bamboraHelper->convertPriceFromMinorunits(
-            $transaction->total->authorized,
-            $transaction->currency->minorunits
-        );
-        $res .= '<td>' . $this->_priceHelper->currency(
-            $authAmount,
-            true,
-            false
-        ) . '</td></tr>';
-
-        $res .= '<tr><td>' . __('Transaction date') . ':</td>';
-        $res .= '<td>' . $this->formatDate(
-            $transaction->createdDate,
-            \IntlDateFormatter::SHORT,
-            true
-        ) . '</td></tr>';
-
-        if (is_array($transaction->information->paymenttypes) && count(
-            $transaction->information->paymenttypes
-        ) > 0) {
-            $res .= '<tr><td>' . __('Card type') . ':</td>';
-            $res .= '<td>' . $transaction->information->paymenttypes[0]->displayName . $this->getPaymentLogoUrl(
-                $transaction->information->paymenttypes[0]->groupid,
-                $transaction->information->paymenttypes[0]->displayName
-            );
-            if (is_array($transaction->information->wallets) && count(
-                $transaction->information->wallets
-            ) > 0) {
-                $wallet_name = $transaction->information->wallets[0]->name;
-                if ($wallet_name == 'MobilePay') {
-                    $wallet_img_id = '13';
-                }
-                if ($wallet_name == 'Vipps') {
-                    $wallet_img_id = '14';
-                }
-                if ($wallet_name == 'GooglePay') {
-                    $wallet_img_id = '22';
-                    $wallet_name   = 'Google Pay';
-                }
-                if ($wallet_name == 'ApplePay') {
-                    $wallet_img_id = '21';
-                    $wallet_name   = 'Apple Pay';
-                }
-                if (isset($wallet_img_id)) {
-                    $res .= $this->getPaymentLogoUrl($wallet_img_id, $wallet_name);
-                }
-            }
-            $res .= '</td></tr>';
-        }
-
-        if (is_array($transaction->information->primaryAccountnumbers) && count(
-            $transaction->information->primaryAccountnumbers
-        ) > 0) {
-            $res .= '<tr><td>' . __('Card number') . ':</td>';
-            $res .= "<td>{$transaction->information->primaryAccountnumbers[0]->number}</td></tr>";
-        }
-
-        $res .= '<tr><td>' . __('Surcharge fee') . ':</td>';
-        $surchargeFee = $this->_bamboraHelper->convertPriceFromMinorunits(
-            $transaction->total->feeamount,
-            $transaction->currency->minorunits
-        );
-        $res .= '<td>' . $this->_priceHelper->currency(
-            $surchargeFee,
-            true,
-            false
-        ) . '</td></tr>';
-
-        $res .= '<tr><td>' . __('Captured') . ':</td>';
-        $capturedAmount = $this->_bamboraHelper->convertPriceFromMinorunits(
-            $transaction->total->captured,
-            $transaction->currency->minorunits
-        );
-        $res .= '<td>' . $this->_priceHelper->currency(
-            $capturedAmount,
-            true,
-            false
-        ) . '</td></tr>';
-
-        $res .= '<tr><td>' . __('Refunded') . ':</td>';
-        $creditedAmount = $this->_bamboraHelper->convertPriceFromMinorunits(
-            $transaction->total->credited,
-            $transaction->currency->minorunits
-        );
-        $res .= '<td>' . $this->_priceHelper->currency(
-            $creditedAmount,
-            true,
-            false
-        ) . '</td></tr>';
-
-        if (is_array($transaction->information->acquirers) && count(
-            $transaction->information->acquirers
-        ) > 0) {
-            $res .= '<tr><td>' . __('Acquirer') . ':</td>';
-            $res .= "<td>{$transaction->information->acquirers[0]->name}</td></tr>";
-        }
-        if (is_array($transaction->information->ecis) && count(
-            $transaction->information->ecis
-        ) > 0) {
-            $res .= '<tr><td>' . __('ECI') . ':</td>';
-            $res .= '<td>' . $this->getLowestECI(
-                $transaction->information->ecis
-            ) . '</td></tr>';
-        }
-        if (is_array($transaction->information->exemptions) && count(
-            $transaction->information->exemptions
-        ) > 0) {
-            $res .= '<tr><td>' . __('Exemption') . ':</td>';
-            $res .= '<td>' . $this->getDistinctExemptions(
-                $transaction->information->exemptions
-            ) . '</td></tr>';
-        }
-        $res .= '<tr><td>' . __('Status') . ':</td>';
-        $res .= '<td>' . $this->checkoutStatus($transaction->status) . '</td></tr>';
-
-        return $res;
-    }
-
-    /**
-     * Create Checkout Transaction Log HTML
-     *
-     * @param \Bambora\Online\Model\Api\Checkout\Response\Models\TransactionOperation[] $transactionOperations
-     * @param string $storeId
+     * @param \Bambora\Online\Model\Api\Checkout\Response\Models\TransactionOperation[] $operations
+     * @param string|int $storeId
      * @param mixed $checkoutMethod
-     * @return string
+     * @param array $entries
+     * @return void
      */
-    public function createCheckoutTransactionOperationsHtml(
-        $transactionOperations,
-        $storeId,
-        &$checkoutMethod
-    ) {
-        $html = "";
-        foreach ($transactionOperations as $operation) {
+    private function collectHistoryEntries($operations, $storeId, $checkoutMethod, array &$entries)
+    {
+        foreach ($operations as $operation) {
             $eventInfo = $this->getEventText($operation);
 
-            if ($eventInfo['description'] != "") {
-                $html .= '<tr class="bambora_transaction_row_header">';
-                $html .= '<td>' . $this->formatDate(
-                    $operation->createddate,
-                    \IntlDateFormatter::SHORT,
-                    true
-                ) . '</td>';
-                $html .= '<td colspan="2"><strong>' . $eventInfo['title'] . '</strong></td>';
+            if (!empty($eventInfo['description'])) {
+                $approved = $operation->status == 'approved';
                 $amount = $this->_bamboraHelper->convertPriceFromMinorunits(
                     $operation->amount,
                     $operation->currency->minorunits
                 );
-                if ($amount > 0) {
-                    $html .= '<td>' . $this->_priceHelper->currency(
-                        $amount,
-                        true,
-                        false
-                    ) . '</td>';
-                } else {
-                    $html .= '<td>-</td>';
-                }
-                $html .= '</tr>';
-                $html .= '<tr class="bambora_transaction_description">';
-                $eventInfoExtra = "";
-                if ($operation->status != 'approved') {
-                    $eventInfoExtra = $this->getEventExtra(
-                        $operation,
-                        $storeId,
-                        $checkoutMethod
-                    );
-                    $eventInfoExtra = '<div style="color:#ec6459;">' . $eventInfoExtra . '</div>';
-                }
-                $html .= '<td colspan="4"><i>' . $eventInfo['description'] . $eventInfoExtra . '</i></td>';
-                $html .= '</tr>';
-                if (isset($operation->transactionoperations) && count(
-                    $operation->transactionoperations
-                ) > 0) {
-                    $html .= $this->createCheckoutTransactionOperationsHtml(
-                        $operation->transactionoperations,
-                        $storeId,
-                        $checkoutMethod
-                    );
-                }
-            } else {
-                if (isset($operation->transactionoperations) && count(
-                    $operation->transactionoperations
-                ) > 0) {
-                    $html .= $this->createCheckoutTransactionOperationsHtml(
-                        $operation->transactionoperations,
-                        $storeId,
-                        $checkoutMethod
-                    );
-                }
+                $entries[] = [
+                    'date' => (string)$this->formatDate($operation->createddate, \IntlDateFormatter::SHORT, true),
+                    'title' => $this->cleanEventText($eventInfo['title']),
+                    'description' => $this->cleanEventText($eventInfo['description']),
+                    'amount' => $amount > 0 ? $this->_priceHelper->currency($amount, true, false) : null,
+                    'failed' => !$approved,
+                    'error' => $approved
+                        ? ''
+                        : $this->cleanEventText($this->getEventExtra($operation, $storeId, $checkoutMethod)),
+                ];
+            }
+
+            if (!empty($operation->transactionoperations)) {
+                $this->collectHistoryEntries($operation->transactionoperations, $storeId, $checkoutMethod, $entries);
             }
         }
-        $html = str_replace('CollectorBank', 'Walley', $html);
-        return $html;
+    }
+
+    /**
+     * Collapse the whitespace of an event text and use the current name of the acquirer
+     *
+     * @param string|null $text
+     * @return string
+     */
+    private function cleanEventText($text)
+    {
+        return str_replace('CollectorBank', 'Walley', trim((string)preg_replace('/\s+/', ' ', (string)$text)));
+    }
+
+    /**
+     * Format an amount in minor units in the currency of the order
+     *
+     * @param int|string $amount
+     * @param int|string $minorUnits
+     * @return string
+     */
+    private function formatMinorUnits($amount, $minorUnits)
+    {
+        return (string)$this->_priceHelper->currency(
+            $this->_bamboraHelper->convertPriceFromMinorunits($amount, $minorUnits),
+            true,
+            false
+        );
+    }
+
+    /**
+     * Get the payment group (card brand) of the transaction, ex. 2 for Visa
+     *
+     * The operations only have the id of the payment type, which is not the same as the group.
+     *
+     * @return int|null
+     */
+    private function getPaymentGroupId()
+    {
+        $transaction = $this->getTransactionResult()['transaction'];
+        $paymentTypes = $transaction->information->paymenttypes ?? null;
+        if (empty($paymentTypes) || !is_array($paymentTypes) || !isset($paymentTypes[0]->groupid)) {
+            return null;
+        }
+
+        return (int)$paymentTypes[0]->groupid;
     }
 
     /**
@@ -408,8 +353,8 @@ class PaymentInfo extends \Magento\Backend\Block\Template
                 return 'Dankort Secured by Nets';
             case 2:
                 return 'Verified by Visa';
-            case 3:
-            case 4:
+            case 3: // Mastercard
+            case 4: // Maestro
                 return 'MasterCard SecureCode';
             case 5:
                 return 'J/Secure';
@@ -492,29 +437,19 @@ class PaymentInfo extends \Magento\Backend\Block\Template
         $eventInfo = [];
 
         if ($action === 'authorize') {
-            if (is_array($operation->paymenttypes) && count(
-                $operation->paymenttypes
-            ) > 0) {
-                $threeDSecureBrandName = $this->getCardAuthenticationBrandName(
-                    $operation->paymenttypes[0]->id
-                );
-            }
+            $threeDSecureBrandName = $this->getCardAuthenticationBrandName($this->getPaymentGroupId());
 
-            $thirdPartyName = $operation->acquirername;
-            $thirdPartyName = strtolower(
-                $thirdPartyName
-            ) !== ('lindorff' || 'collectorbank')
-                ? $thirdPartyName
-                : 'Walley';
+            $thirdPartyName = (string)$operation->acquirername;
+            if (in_array(strtolower($thirdPartyName), ['lindorff', 'collectorbank'], true)) {
+                $thirdPartyName = 'Walley';
+            }
 
             switch ($subAction) {
                 case 'threed':
                     $title = $approved ?
                         "Payment completed ({$threeDSecureBrandName})" :
                         "Payment failed ({$threeDSecureBrandName})";
-                    if (isset($operation->ecis[0]->value)) {
-                        $eci = $operation->ecis[0]->value;
-                    }
+                    $eci = isset($operation->ecis[0]->value) ? (string)$operation->ecis[0]->value : '';
                     $statusText = $approved
                         ? 'completed successfully.'
                         : 'failed.';
@@ -741,23 +676,6 @@ class PaymentInfo extends \Magento\Backend\Block\Template
         if (!isset($status)) {
             return "";
         }
-        $firstLetter = substr($status, 0, 1);
-        $firstLetterToUpper = strtoupper($firstLetter);
-        $result = str_replace($firstLetter, $firstLetterToUpper, $status);
-
-        return $result;
-    }
-
-    /**
-     * Create html for paymentLogoUrl
-     *
-     * @param mixed $paymentId
-     * @param string $name
-     * @return string
-     */
-    public function getPaymentLogoUrl($paymentId, $name)
-    {
-        return '<img class="bambora_paymentcard" src="https://static.bambora.com/assets/paymentlogos/'.
-            $paymentId . '.svg"' . 'alt ="$name">';
+        return ucfirst((string)$status);
     }
 }

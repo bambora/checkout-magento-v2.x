@@ -1,8 +1,106 @@
-<div>
-    <table class="bambora_action_container" width="100%">
-        <?= /* @noEscape */ $block->getTransactionData() ?>
-    </table>
-    <table class="bambora_transaction_history_container" width="100%">
-        <?= /* @noEscape */ $block->getTransactionLogData() ?>
-    </table>
-</div>
+<?php
+/**
+ * Worldline Online Checkout section on the admin order view.
+ *
+ * A full width section like "Payment & Shipping Method": the transaction on the left
+ * and the transaction history on the right.
+ *
+ * @var \Bambora\Online\Block\Adminhtml\Sales\Order\View\PaymentInfo $block
+ * @var \Magento\Framework\Escaper $escaper
+ */
+$result = $block->getTransactionResult();
+$transaction = $result['transaction'];
+$logoUrl = $block->getWorldlineLogoUrl();
+$history = $block->getTransactionHistory();
+?>
+<section class="admin__page-section bambora-transaction">
+    <div class="admin__page-section-title bambora-transaction__header">
+        <span class="title"><?= $escaper->escapeHtml(__('Worldline Online Checkout')) ?></span>
+        <?php if ($logoUrl): ?>
+            <img class="bambora-transaction__brand" src="<?= $escaper->escapeUrl($logoUrl) ?>"
+                 alt="Worldline" width="110" height="24" />
+        <?php endif; ?>
+    </div>
+    <div class="admin__page-section-content bambora-transaction__content">
+        <div class="admin__page-section-item bambora_action_container">
+            <div class="admin__page-section-item-title">
+                <span class="title"><?= $escaper->escapeHtml(__('Transaction information')) ?></span>
+            </div>
+            <div class="admin__page-section-item-content">
+                <?php if (!$transaction): ?>
+                    <div class="message message-warning">
+                        <div><?= $escaper->escapeHtml($result['error']) ?></div>
+                    </div>
+                <?php else: ?>
+                    <?php $amounts = $block->getTransactionAmounts($transaction); ?>
+                    <?php $hasNote = !empty(array_filter(array_column($amounts, 'note'))); ?>
+                    <dl class="bambora-transaction__amounts<?= $hasNote ? ' _has-note' : '' ?>">
+                        <?php foreach ($amounts as $amount): ?>
+                            <div class="bambora-transaction__amount<?= $amount['zero'] ? ' _zero' : '' ?>">
+                                <dt><?= $escaper->escapeHtml($amount['label']) ?></dt>
+                                <dd>
+                                    <span><?= $escaper->escapeHtml($amount['amount']) ?></span>
+                                    <?php if ($amount['note']): ?>
+                                        <span class="bambora-transaction__amount-note">
+                                            <?= $escaper->escapeHtml($amount['note']) ?>
+                                        </span>
+                                    <?php endif; ?>
+                                </dd>
+                            </div>
+                        <?php endforeach; ?>
+                    </dl>
+
+                    <table class="admin__table-secondary bambora-transaction__details">
+                        <tbody>
+                        <?php foreach ($block->getTransactionDetails($transaction) as $detail): ?>
+                            <tr>
+                                <th scope="row"><?= $escaper->escapeHtml($detail['label']) ?>:</th>
+                                <td><?= $escaper->escapeHtml($detail['value']) ?></td>
+                            </tr>
+                        <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                <?php endif; ?>
+            </div>
+        </div>
+
+        <div class="admin__page-section-item bambora_transaction_history_container">
+            <div class="admin__page-section-item-title">
+                <span class="title"><?= $escaper->escapeHtml(__('Transaction History')) ?></span>
+            </div>
+            <div class="admin__page-section-item-content">
+                <?php if ($history['error']): ?>
+                    <div class="message message-warning">
+                        <div><?= $escaper->escapeHtml($history['error']) ?></div>
+                    </div>
+                <?php elseif (!$history['entries']): ?>
+                    <p class="bambora-history__empty"><?= $escaper->escapeHtml(__('No transaction history')) ?></p>
+                <?php else: ?>
+                    <ol class="bambora-history">
+                        <?php foreach ($history['entries'] as $entry): ?>
+                            <li class="bambora-history__entry<?= $entry['failed'] ? ' _failed' : '' ?>">
+                                <div class="bambora-history__head">
+                                    <strong class="bambora-history__title">
+                                        <?= $escaper->escapeHtml($entry['title']) ?>
+                                    </strong>
+                                    <?php if ($entry['amount'] !== null): ?>
+                                        <span class="bambora-history__amount">
+                                            <?= $escaper->escapeHtml($entry['amount']) ?>
+                                        </span>
+                                    <?php endif; ?>
+                                </div>
+                                <time class="bambora-history__date"><?= $escaper->escapeHtml($entry['date']) ?></time>
+                                <p class="bambora-history__description">
+                                    <?= $escaper->escapeHtml($entry['description']) ?>
+                                </p>
+                                <?php if ($entry['error'] !== ''): ?>
+                                    <p class="bambora-history__error"><?= $escaper->escapeHtml($entry['error']) ?></p>
+                                <?php endif; ?>
+                            </li>
+                        <?php endforeach; ?>
+                    </ol>
+                <?php endif; ?>
+            </div>
+        </div>
+    </div>
+</section>

@@ -3,7 +3,8 @@ namespace Bambora\Online\Controller\Checkout;
 
 use Bambora\Online\Model\Method\Checkout\Payment as CheckoutPayment;
 
-class Assets extends \Bambora\Online\Controller\AbstractActionController
+class Assets extends \Bambora\Online\Controller\AbstractActionController implements
+    \Magento\Framework\App\Action\HttpGetActionInterface
 {
     /**
      * Assets Action

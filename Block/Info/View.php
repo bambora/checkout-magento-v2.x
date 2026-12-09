@@ -2,6 +2,7 @@
 namespace Bambora\Online\Block\Info;
 
 use Bambora\Online\Model\Method\Checkout\Payment as CheckoutPayment;
+use Bambora\Online\Model\PaymentLogos;
 
 class View extends \Magento\Payment\Block\Info
 {
@@ -49,6 +50,26 @@ class View extends \Magento\Payment\Block\Info
         }
 
         return $transport->setData(array_merge($data, $transport->getData()));
+    }
+
+    /**
+     * Get the logos of the payment type and wallet, shown next to the payment type
+     *
+     * @return array<int, array{src: string, alt: string}>
+     */
+    public function getPaymentLogos()
+    {
+        return PaymentLogos::fromPayment($this->getInfo());
+    }
+
+    /**
+     * Get the label of the payment type row
+     *
+     * @return string
+     */
+    public function getPaymentTypeLabel()
+    {
+        return (string)__('Payment type');
     }
 
     /**

@@ -1,3 +1,14 @@
+<?php
+/**
+ * Payment information of a Worldline Online Checkout payment in the admin.
+ *
+ * Used on the order, invoice, credit memo and shipment pages, so it only shows data saved on the payment.
+ *
+ * @var \Bambora\Online\Block\Info\View $block
+ * @var \Magento\Framework\Escaper $escaper
+ */
+$paymentTypeLabel = $block->getPaymentTypeLabel();
+?>
 <?= $escaper->escapeHtml($block->getMethod()->getTitle()); ?>
 
 <?php
@@ -9,6 +20,14 @@ if ($specificInfo): ?>
             <tr>
                 <th><?= $escaper->escapeHtml($label) ?>:</th>
                 <td>
+                    <?php if ((string)$label === $paymentTypeLabel): ?>
+                        <?php foreach ($block->getPaymentLogos() as $logo): ?>
+                            <img class="bambora-payment-logo"
+                                 src="<?= $escaper->escapeUrl($logo['src']) ?>"
+                                 alt="<?= $escaper->escapeHtmlAttr($logo['alt']) ?>"
+                                 title="<?= $escaper->escapeHtmlAttr($logo['alt']) ?>" />
+                        <?php endforeach; ?>
+                    <?php endif; ?>
                     <?= /* @noEscape */ nl2br(
                         $escaper->escapeHtml(
                             implode("\n", $block->getValueAsArray($value, true))

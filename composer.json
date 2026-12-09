@@ -2,7 +2,7 @@
     "name": "bambora/module-payment-magento2",
     "description": "Worldline Online Checkout payment module for Magento 2  (previously named Bambora Online Checkout) ",
     "type": "magento2-module",
-    "version": "4.1.0",
+    "version": "5.0.0",
     "authors": [
         {
             "name": "Bambora Online A/S",
@@ -18,11 +18,13 @@
         "magento/framework": ">=103.0.6 <104.0.0",
         "magento/module-backend": ">=102.0.6 <103.0.0",
         "magento/module-catalog": ">=104.0.6 <105.0.0",
+        "magento/module-catalog-inventory": ">=100.4.6 <101.0.0",
         "magento/module-checkout": ">=100.4.6 <101.0.0",
         "magento/module-config": ">=101.2.6 <102.0.0",
         "magento/module-payment": ">=100.4.6 <101.0.0",
         "magento/module-quote": ">=101.2.6 <102.0.0",
         "magento/module-sales": ">=103.0.6 <104.0.0",
+        "magento/module-sales-inventory": ">=100.4.0 <101.0.0",
         "magento/module-store": ">=101.1.6 <102.0.0",
         "magento/module-tax": ">=100.4.6 <101.0.0",
         "magento/module-ui": ">=101.2.6 <102.0.0"

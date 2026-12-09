@@ -18,7 +18,9 @@ class Merchant extends Base
     {
         try {
             $serviceEndpoint = $this->_getEndpoint(ApiEndpoints::ENDPOINT_MERCHANT);
-            $serviceUrl = "{$serviceEndpoint}/paymenttypes?currency={$currency}&amount={$amount}";
+            $serviceUrl = "{$serviceEndpoint}/paymenttypes?" . http_build_query(
+                ['currency' => $currency, 'amount' => $amount]
+            );
             $resultJson = $this->_callRestService(
                 $serviceUrl,
                 null,
@@ -91,7 +93,7 @@ class Merchant extends Base
     {
         try {
             $serviceEndpoint = $this->_getEndpoint(ApiEndpoints::ENDPOINT_MERCHANT);
-            $serviceUrl = "{$serviceEndpoint}/transactions/{$transactionId}";
+            $serviceUrl = "{$serviceEndpoint}/transactions/" . rawurlencode((string)$transactionId);
             $resultJson = $this->_callRestService(
                 $serviceUrl,
                 null,
@@ -242,7 +244,8 @@ class Merchant extends Base
     {
         try {
             $serviceEndpoint = $this->_getEndpoint(ApiEndpoints::ENDPOINT_MERCHANT);
-            $serviceUrl = "{$serviceEndpoint}/transactions/{$transactionId}/transactionoperations";
+            $serviceUrl = "{$serviceEndpoint}/transactions/" . rawurlencode((string)$transactionId)
+                . "/transactionoperations";
             $resultJson = $this->_callRestService(
                 $serviceUrl,
                 null,

@@ -1,0 +1,95 @@
+// /**
+//  * Worldline Online Checkout - Storefront styles
+//  *
+//  * Picked up automatically by Luma, Blank and themes based on them (@magento_import 'source/_module.less'),
+//  * so the theme variables decide colors, spacing and fonts.
+//  */
+
+& when (@media-common = true) {
+    .checkout-payment-method .bambora-checkout {
+        .bambora-checkout__title {
+            align-items: center;
+            display: flex;
+            flex-wrap: wrap;
+            gap: @indent__xs @indent__s;
+
+            > .radio {
+                flex: 0 0 auto;
+            }
+
+            > .label {
+                align-items: center;
+                display: inline-flex;
+                flex: 1 1 0;
+                gap: @indent__xs @indent__s;
+                min-width: 0;
+            }
+        }
+
+        //  The logo sits in a tile like the payment logos, so the title row reads as one set
+        .bambora-checkout__brand {
+            align-items: center;
+            background: @color-white;
+            border: 1px solid @color-gray80;
+            border-radius: 3px;
+            box-sizing: border-box;
+            display: inline-flex;
+            flex: 0 0 auto;
+            height: 24px;
+            padding: 0 6px;
+
+            .payment-icon {
+                display: block;
+                height: 12px;
+                margin: 0;
+                width: auto;
+            }
+        }
+
+        .bambora-checkout__logos {
+            display: inline-flex;
+            flex-wrap: wrap;
+            gap: @indent__xs;
+        }
+
+        .bambora_checkout_paymenttype {
+            background: @color-white;
+            border: 1px solid @color-gray80;
+            border-radius: 3px;
+            box-sizing: border-box;
+            display: block;
+            height: 24px;
+            object-fit: contain;
+            padding: 2px;
+            width: 38px;
+        }
+
+        .bambora-checkout__note {
+            background: @color-gray94;
+            border-radius: 3px;
+            margin-bottom: @indent__base;
+            padding: @indent__s @indent__base;
+        }
+    }
+
+    // Payment information on the order, invoice and shipment pages of the customer account
+    .payment-method.bambora_checkout {
+        .table-caption {
+            .lib-visually-hidden();
+        }
+    }
+}
+
+//  Small screens: the payment logos get their own row below the title
+.media-width(@extremum, @break) when (@extremum = 'max') and (@break = @screen__s) {
+    .checkout-payment-method .bambora-checkout {
+        .bambora-checkout__title > .label {
+            flex-wrap: wrap;
+        }
+
+        .bambora-checkout__logos {
+            flex-basis: 100%;
+            padding-left: 2.6rem;
+        }
+    }
+}

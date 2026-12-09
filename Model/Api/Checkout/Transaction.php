@@ -20,7 +20,7 @@ class Transaction extends Base
             $serviceEndpoint = $this->_getEndpoint(
                 ApiEndpoints::ENDPOINT_TRANSACTION
             );
-            $serviceUrl = "{$serviceEndpoint}/transactions/{$transactionId}/capture";
+            $serviceUrl = "{$serviceEndpoint}/transactions/" . rawurlencode((string)$transactionId) . "/capture";
             $captureRequestJson = json_encode($captureRequest);
             $resultJson = $this->_callRestService(
                 $serviceUrl,
@@ -64,7 +64,7 @@ class Transaction extends Base
             $serviceEndpoint = $this->_getEndpoint(
                 ApiEndpoints::ENDPOINT_TRANSACTION
             );
-            $serviceUrl = "{$serviceEndpoint}/transactions/{$transactionId}/credit";
+            $serviceUrl = "{$serviceEndpoint}/transactions/" . rawurlencode((string)$transactionId) . "/credit";
             $creditRequestJson = json_encode($creditRequest);
 
             $resultJson = $this->_callRestService(
@@ -108,7 +108,7 @@ class Transaction extends Base
             $serviceEndpoint = $this->_getEndpoint(
                 ApiEndpoints::ENDPOINT_TRANSACTION
             );
-            $serviceUrl = "{$serviceEndpoint}/transactions/{$transactionId}/delete";
+            $serviceUrl = "{$serviceEndpoint}/transactions/" . rawurlencode((string)$transactionId) . "/delete";
             $resultJson = $this->_callRestService(
                 $serviceUrl,
                 null,

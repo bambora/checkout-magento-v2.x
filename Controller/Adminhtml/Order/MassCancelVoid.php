@@ -4,21 +4,36 @@ namespace Bambora\Online\Controller\Adminhtml\Order;
 class MassCancelVoid extends \Magento\Sales\Controller\Adminhtml\Order\AbstractMassAction
 {
     /**
+     * Authorization level of a basic admin session
+     *
+     * @see _isAllowed()
+     */
+    public const ADMIN_RESOURCE = 'Magento_Sales::cancel';
+
+    /**
+     * @var \Magento\Sales\Api\OrderRepositoryInterface
+     */
+    private $orderRepository;
+
+    /**
      * @param \Magento\Backend\App\Action\Context $context
      * @param \Magento\Ui\Component\MassAction\Filter $filter
      * @param \Magento\Sales\Model\ResourceModel\Order\CollectionFactory $collectionFactory
+     * @param \Magento\Sales\Api\OrderRepositoryInterface $orderRepository
      */
     public function __construct(
         \Magento\Backend\App\Action\Context $context,
         \Magento\Ui\Component\MassAction\Filter $filter,
-        \Magento\Sales\Model\ResourceModel\Order\CollectionFactory $collectionFactory
+        \Magento\Sales\Model\ResourceModel\Order\CollectionFactory $collectionFactory,
+        \Magento\Sales\Api\OrderRepositoryInterface $orderRepository
     ) {
         parent::__construct($context, $filter);
         $this->collectionFactory = $collectionFactory;
+        $this->orderRepository = $orderRepository;
     }
 
     /**
-     * Hold selected orders
+     * Cancel the selected orders and void the payments
      *
      * @param \Magento\Framework\Model\ResourceModel\Db\Collection\AbstractCollection $collection
      * @return \Magento\Backend\Model\View\Result\Redirect
@@ -39,7 +54,7 @@ class MassCancelVoid extends \Magento\Sales\Controller\Adminhtml\Order\AbstractM
                 }
 
                 $order->cancel();
-                $order->save();
+                $this->orderRepository->save($order);
                 $countCanceledOrder++;
                 $canceled[] = $order->getIncrementId();
             } catch (\Exception $ex) {
@@ -52,14 +67,14 @@ class MassCancelVoid extends \Magento\Sales\Controller\Adminhtml\Order\AbstractM
         $countNonCanceledOrder = count($collectionItems) - $countCanceledOrder;
 
         if ($countNonCanceledOrder && $countCanceledOrder) {
-            $this->messageManager->addError(
+            $this->messageManager->addErrorMessage(
                 __(
                     "%1 order(s) were not canceled or voided.",
                     $countNonCanceledOrder
                 ) . ' (' . implode(" , ", $notCanceled) . ')'
             );
         } elseif ($countNonCanceledOrder) {
-            $this->messageManager->addError(
+            $this->messageManager->addErrorMessage(
                 __("No order(s) were canceled or voided.") . ' (' . implode(
                     " , ",
                     $notCanceled
@@ -68,7 +83,7 @@ class MassCancelVoid extends \Magento\Sales\Controller\Adminhtml\Order\AbstractM
         }
 
         if ($countCanceledOrder) {
-            $this->messageManager->addSuccess(
+            $this->messageManager->addSuccessMessage(
                 __(
                     "You have canceled and voided %1 order(s).",
                     $countCanceledOrder

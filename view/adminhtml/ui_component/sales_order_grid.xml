@@ -27,7 +27,7 @@
             <action name="bambora_cancel">
                 <argument name="data" xsi:type="array">
                     <item name="config" xsi:type="array">
-                        <item name="type" xsi:type="string">cancel</item>
+                        <item name="type" xsi:type="string">bambora_cancel</item>
                         <item name="label" xsi:type="string" translate="true">Worldline
                             Cancel and Void
                         </item>

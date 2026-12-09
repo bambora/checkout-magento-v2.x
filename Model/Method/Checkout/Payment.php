@@ -10,6 +10,15 @@ class Payment extends \Bambora\Online\Model\Method\AbstractPayment implements
 {
     public const METHOD_CODE = 'bambora_checkout';
     public const METHOD_REFERENCE = 'bamboraCheckoutReference';
+    public const PAYMENT_CARD_IDS_CACHE_PREFIX = 'bambora_checkout_paymentcardids_';
+    public const PAYMENT_CARD_IDS_CACHE_LIFETIME = 900;
+
+    /**
+     * Response code details per source and action code, so they are only fetched once per request
+     *
+     * @var array
+     */
+    private $responseCodeDetails = [];
 
     /**
      * @var string
@@ -75,13 +84,112 @@ class Payment extends \Bambora\Online\Model\Method\AbstractPayment implements
     }
 
     /**
+     * Check if the payment method is available
+     *
+     * The payment method is not offered without an MD5 key, since the payments could not be validated
+     * and the customer would get an error at the last step of the checkout.
+     *
+     * @param \Magento\Quote\Api\Data\CartInterface|null $quote
+     * @return bool
+     */
+    public function isAvailable(?\Magento\Quote\Api\Data\CartInterface $quote = null)
+    {
+        $storeId = $quote ? $quote->getStoreId() : null;
+        if (!$this->_bamboraHelper->hasMd5Key($storeId)) {
+            return false;
+        }
+        return parent::isAvailable($quote);
+    }
+
+    /**
+     * The payment action
+     *
+     * Magento only calls initialize() when the method has a payment action. The payment is authorized in the
+     * payment window, and the callback completes the order, so the action can not be changed in the configuration.
+     *
+     * @return string
+     */
+    public function getConfigPaymentAction()
+    {
+        return self::ACTION_AUTHORIZE;
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function isInitializeNeeded()
+    {
+        return true;
+    }
+
+    /**
+     * Place the order as pending payment, until the callback confirms the payment
+     *
+     * Magento's cron (sales_clean_orders) cancels orders with the status pending_payment after the
+     * Pending Payment Order Lifetime, so abandoned payments do not keep the stock reserved.
+     *
+     * @param string $paymentAction
+     * @param \Magento\Framework\DataObject $stateObject
+     * @return $this
+     */
+    public function initialize($paymentAction, $stateObject)
+    {
+        $stateObject->setData('state', \Magento\Sales\Model\Order::STATE_PENDING_PAYMENT);
+        $stateObject->setData('status', \Magento\Sales\Model\Order::STATE_PENDING_PAYMENT);
+        $stateObject->setData('is_notified', false);
+        return $this;
+    }
+
+    /**
      * Retrieve allowed PaymentCardIds
+     *
+     * The ids are cached per API user, currency and amount, so the Merchant API is not called
+     * every time the checkout is loaded.
      *
      * @param string $currency
      * @param int $amount
      * @return array
      */
     public function getPaymentCardIds($currency = null, $amount = null)
+    {
+        if ($currency === null) {
+            $currency = $this->getQuote()->getBaseCurrencyCode();
+        }
+
+        // Without a cart there is no currency, so there are no payment types to show.
+        if ((string)$currency === '') {
+            return [];
+        }
+
+        if ($amount === null) {
+            $amount = $this->getQuote()->getBaseGrandTotal();
+        }
+
+        $storeId = $this->getQuote()->getStoreId();
+        $cacheKey = self::PAYMENT_CARD_IDS_CACHE_PREFIX . hash(
+            'sha256',
+            implode('|', [$this->getApiKey($storeId), (string)$currency, (string)$amount])
+        );
+        $cached = $this->_bamboraHelper->loadFromCache($cacheKey);
+        if (is_array($cached)) {
+            return $cached;
+        }
+
+        $paymentCardIds = $this->fetchPaymentCardIds($currency, $amount);
+        if (!empty($paymentCardIds)) {
+            $this->_bamboraHelper->saveInCache($cacheKey, $paymentCardIds, self::PAYMENT_CARD_IDS_CACHE_LIFETIME);
+        }
+        return $paymentCardIds;
+    }
+
+    /**
+     * Retrieve allowed PaymentCardIds from the Merchant API
+     *
+     * @param string $currency
+     * @param int $amount
+     * @return array
+     */
+    protected function fetchPaymentCardIds($currency = null, $amount = null)
     {
         if ($currency === null) {
             $currency = $this->getQuote()->getBaseCurrencyCode();
@@ -140,6 +248,13 @@ class Payment extends \Bambora\Online\Model\Method\AbstractPayment implements
             return null;
         }
         $storeId = $order->getStoreId();
+        if (!$this->_bamboraHelper->hasMd5Key($storeId)) {
+            $this->_messageManager->addErrorMessage(
+                __('The payment window could not be retrieved') . ': ' .
+                __('The MD5 key is missing. Please configure it in the module settings.')
+            );
+            return null;
+        }
         $paymentRequest = $this->createPaymentRequest($order);
         $checkoutProvider = $this->_bamboraHelper->getCheckoutModel(
             CheckoutApi::API_CHECKOUT
@@ -156,11 +271,11 @@ class Payment extends \Bambora\Online\Model\Method\AbstractPayment implements
             false,
             $message
         )) {
-            $this->_messageManager->addError(
+            $this->_messageManager->addErrorMessage(
                 __('The payment window could not be retrieved') . ": {$message}"
             );
-            $this->_messageManager->addError(
-                __('Worldline Checkout error') . ': ' . $message
+            $this->_messageManager->addErrorMessage(
+                __('Worldline Online Checkout error') . ': ' . $message
             );
             $checkoutResponse = null;
         }
@@ -362,11 +477,13 @@ class Payment extends \Bambora\Online\Model\Method\AbstractPayment implements
         $checkoutRequest->order = $bamboraOrder;
 
         if ($this->_bamboraHelper->getBamboraCheckoutConfigData(
-            BamboraConstants::ALLOW_LOW_VALUE_EXEMPTION
+            BamboraConstants::ALLOW_LOW_VALUE_EXEMPTION,
+            $storeId
         )) {
             if ($checkoutRequest->order->total < $this->_bamboraHelper->convertPriceToMinorunits(
                 $this->_bamboraHelper->getBamboraCheckoutConfigData(
-                    BamboraConstants::LIMIT_LOW_VALUE_EXEMPTION
+                    BamboraConstants::LIMIT_LOW_VALUE_EXEMPTION,
+                    $storeId
                 ),
                 $minorUnits,
                 $roundingMode
@@ -382,9 +499,11 @@ class Payment extends \Bambora\Online\Model\Method\AbstractPayment implements
     /**
      * Create Bambora Orderline Rounding Fee item
      *
-     * @param string $orderTotal
+     * The amounts are compared as integers in minorunits, since floats are rarely exactly equal.
+     *
+     * @param int $orderTotal
      * @param array $bamboraOrderLines
-     * @param string $lineNumber
+     * @param int $lineNumber
      *
      * @return \Bambora\Online\Model\Api\Checkout\Request\Models\Line | null
      */
@@ -393,9 +512,10 @@ class Payment extends \Bambora\Online\Model\Method\AbstractPayment implements
         $bamboraOrderLines,
         $lineNumber
     ) {
+        $orderTotal = (int)$orderTotal;
         $bamboraTotal = 0;
         foreach ($bamboraOrderLines as $orderLine) {
-            $bamboraTotal += $orderLine->quantity * $orderLine->unitpriceinclvat;
+            $bamboraTotal += (int)round($orderLine->quantity * $orderLine->unitpriceinclvat);
         }
         if ($orderTotal === $bamboraTotal) {
             return null;
@@ -450,6 +570,8 @@ class Payment extends \Bambora\Online\Model\Method\AbstractPayment implements
         $discountAmount = 0
     ) {
         $minorunits = $this->_bamboraHelper->getCurrencyMinorunits($currencyCode);
+        // A line with quantity 0 would divide by zero, so the unit prices are the line prices.
+        $divisor = (float)$quantity > 0 ? (float)$quantity : 1;
         $line = $this->_bamboraHelper->getCheckoutModel(
             CheckoutApiModels::REQUEST_MODEL_LINE
         );
@@ -474,17 +596,17 @@ class Payment extends \Bambora\Online\Model\Method\AbstractPayment implements
             $roundingMode
         );
         $line->unitprice = $this->_bamboraHelper->convertPriceToMinorunits(
-            ($totalPrice - $discountAmount) / $quantity,
+            ($totalPrice - $discountAmount) / $divisor,
             $minorunits,
             $roundingMode
         );
         $line->unitpriceinclvat = $this->_bamboraHelper->convertPriceToMinorunits(
-            (($totalPrice + $totalPriceVatAmount) - $discountAmount) / $quantity,
+            (($totalPrice + $totalPriceVatAmount) - $discountAmount) / $divisor,
             $minorunits,
             $roundingMode
         );
         $line->unitpricevatamount = $this->_bamboraHelper->convertPriceToMinorunits(
-            $totalPriceVatAmount / $quantity,
+            $totalPriceVatAmount / $divisor,
             $minorunits,
             $roundingMode
         );
@@ -587,7 +709,7 @@ class Payment extends \Bambora\Online\Model\Method\AbstractPayment implements
             return $this;
         } catch (\Exception $ex) {
             $errorMessage = "({$order->getIncrementId()}) " . $ex->getMessage();
-            $this->_messageManager->addError($errorMessage);
+            $this->_messageManager->addErrorMessage($errorMessage);
             throw $ex;
         }
     }
@@ -667,7 +789,7 @@ class Payment extends \Bambora\Online\Model\Method\AbstractPayment implements
             return $this;
         } catch (\Exception $ex) {
             $errorMessage = "({$id}) " . $ex->getMessage();
-            $this->_messageManager->addError($errorMessage);
+            $this->_messageManager->addErrorMessage($errorMessage);
             throw $ex;
         }
     }
@@ -682,12 +804,12 @@ class Payment extends \Bambora\Online\Model\Method\AbstractPayment implements
     {
         try {
             $this->void($payment);
-            $this->_messageManager->addSuccess(
+            $this->_messageManager->addSuccessMessage(
                 __("The payment have been voided") . ' (' . $payment->getOrder(
                 )->getIncrementId() . ')'
             );
         } catch (\Exception $ex) {
-            $this->_messageManager->addError($ex->getMessage());
+            $this->_messageManager->addErrorMessage($ex->getMessage());
         }
 
         return $this;
@@ -749,7 +871,7 @@ class Payment extends \Bambora\Online\Model\Method\AbstractPayment implements
         } catch (\Exception $ex) {
             $errorMessage = "(OrderId: {$order->getIncrementId()}) " . $ex->getMessage(
             );
-            $this->_messageManager->addError($errorMessage);
+            $this->_messageManager->addErrorMessage($errorMessage);
             throw $ex;
         }
     }
@@ -765,7 +887,7 @@ class Payment extends \Bambora\Online\Model\Method\AbstractPayment implements
     public function getTransaction($transactionId, $storeId, &$message)
     {
         try {
-            if (!$this->getConfigData(BamboraConstants::REMOTE_INTERFACE)) {
+            if (!$this->getConfigData(BamboraConstants::REMOTE_INTERFACE, $storeId)) {
                 return null;
             }
             $merchantProvider = $this->_bamboraHelper->getCheckoutModel(
@@ -788,7 +910,7 @@ class Payment extends \Bambora\Online\Model\Method\AbstractPayment implements
             return $transactionResponse->transaction;
         } catch (\Exception $ex) {
             $errorMessage = "(TransactionId: {$transactionId}) " . $ex->getMessage();
-            $this->_messageManager->addError($errorMessage);
+            $this->_messageManager->addErrorMessage($errorMessage);
             return null;
         }
     }
@@ -804,7 +926,7 @@ class Payment extends \Bambora\Online\Model\Method\AbstractPayment implements
     public function getTransactionOperations($transactionId, $storeId, &$message)
     {
         try {
-            if (!$this->getConfigData(BamboraConstants::REMOTE_INTERFACE)) {
+            if (!$this->getConfigData(BamboraConstants::REMOTE_INTERFACE, $storeId)) {
                 return [];
             }
             $merchantProvider = $this->_bamboraHelper->getCheckoutModel(
@@ -827,7 +949,7 @@ class Payment extends \Bambora\Online\Model\Method\AbstractPayment implements
             $transactionOperations = $listTransactionOperationsResponse->transactionOperations;
         } catch (\Exception $ex) {
             $errorMessage = "(TransactionId: {$transactionId}) " . $ex->getMessage();
-            $this->_messageManager->addError($errorMessage);
+            $this->_messageManager->addErrorMessage($errorMessage);
             return [];
         }
         return $transactionOperations;
@@ -844,8 +966,32 @@ class Payment extends \Bambora\Online\Model\Method\AbstractPayment implements
      */
     public function getResponseCodeDetails($source, $actioncode, $storeId, &$message)
     {
+        $cacheKey = "{$storeId}|{$source}|{$actioncode}";
+        if (array_key_exists($cacheKey, $this->responseCodeDetails)) {
+            return $this->responseCodeDetails[$cacheKey];
+        }
+        $this->responseCodeDetails[$cacheKey] = $this->fetchResponseCodeDetails(
+            $source,
+            $actioncode,
+            $storeId,
+            $message
+        );
+        return $this->responseCodeDetails[$cacheKey];
+    }
+
+    /**
+     * Get the response code details from the Data API
+     *
+     * @param string $source
+     * @param string $actioncode
+     * @param string $storeId
+     * @param string $message
+     * @return \Bambora\Online\Model\Api\Checkout\Response\Models\ResponseCode | null
+     */
+    protected function fetchResponseCodeDetails($source, $actioncode, $storeId, &$message)
+    {
         try {
-            if (!$this->getConfigData(BamboraConstants::REMOTE_INTERFACE)) {
+            if (!$this->getConfigData(BamboraConstants::REMOTE_INTERFACE, $storeId)) {
                 return null;
             }
             $dataProvider = $this->_bamboraHelper->getCheckoutModel(
@@ -869,7 +1015,7 @@ class Payment extends \Bambora\Online\Model\Method\AbstractPayment implements
         } catch (\Exception $ex) {
             $errorMessage = "(Source: {$source} Actioncode: {$actioncode}  ) " . $ex->getMessage(
             );
-            $this->_messageManager->addError($errorMessage);
+            $this->_messageManager->addErrorMessage($errorMessage);
             return null;
         }
         return $responseCodeDetails;
@@ -1029,18 +1175,31 @@ class Payment extends \Bambora\Online\Model\Method\AbstractPayment implements
             $lineNumber++;
         }
 
-        //Adjustment refund
-        if ($creditMemo->getBaseAdjustment() > 0) {
-            $adjustmentRefundDescription = __('Adjustment refund');
-            $adjustmentId = __('adjustment');
-            $adjustmentQty = 1;
+        //Adjustment refund and adjustment fee
+        $baseAdjustmentPositive = (float)$creditMemo->getBaseAdjustmentPositive();
+        $baseAdjustmentNegative = (float)$creditMemo->getBaseAdjustmentNegative();
+        if ($baseAdjustmentPositive > 0) {
             $lines[] = $this->createInvoiceLine(
-                $adjustmentRefundDescription,
-                $adjustmentId,
+                __('Adjustment refund'),
+                __('adjustment'),
                 $lineNumber,
-                $adjustmentQty,
+                1,
                 "",
-                $creditMemo->getBaseAdjustment(),
+                $baseAdjustmentPositive,
+                0,
+                $creditMemo->getBaseCurrencyCode(),
+                $roundingMode
+            );
+            $lineNumber++;
+        }
+        if ($baseAdjustmentNegative > 0) {
+            $lines[] = $this->createInvoiceLine(
+                __('Adjustment fee'),
+                'adjustment_fee',
+                $lineNumber,
+                1,
+                "",
+                $baseAdjustmentNegative * -1,
                 0,
                 $creditMemo->getBaseCurrencyCode(),
                 $roundingMode
@@ -1051,7 +1210,7 @@ class Payment extends \Bambora\Online\Model\Method\AbstractPayment implements
     }
 
     /**
-     * Filter an itemcollection and only return the visible items
+     * Filter an itemcollection and only return the visible items with a quantity
      *
      * @param \Magento\Sales\Model\Order\Creditmemo\Item[]|\Magento\Sales\Model\Order\Invoice\Item[] $itemCollection
      * @return array
@@ -1061,6 +1220,9 @@ class Payment extends \Bambora\Online\Model\Method\AbstractPayment implements
         $visibleItems = [];
         foreach ($itemCollection as $item) {
             if ($item->getOrderItem()->getParentItem()) {
+                continue;
+            }
+            if ((float)$item->getQty() <= 0) {
                 continue;
             }
             $visibleItems[] = $item;
@@ -1189,7 +1351,7 @@ class Payment extends \Bambora\Online\Model\Method\AbstractPayment implements
     }
 
     /**
-     * Retrieve an url for the Worldline Checkout Payment window Js
+     * Retrieve an url for the Worldline Online Checkout Payment window Js
      *
      * @return string
      */

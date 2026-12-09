@@ -18,7 +18,8 @@ class Data extends Base
     {
         try {
             $serviceEndpoint = $this->_getEndpoint(ApiEndpoints::ENDPOINT_DATA);
-            $serviceUrl = "{$serviceEndpoint}/responsecodes/{$source}/{$actioncode}";
+            $serviceUrl = "{$serviceEndpoint}/responsecodes/" . rawurlencode((string)$source)
+                . "/" . rawurlencode((string)$actioncode);
             $jsonData = null;
             $dataResponseJson = $this->_callRestService(
                 $serviceUrl,
